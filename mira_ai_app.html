@@ -1,0 +1,2221 @@
+<!DOCTYPE html>
+<html lang="mr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>मायरा AI (MIRA AI) — ElevenLabs व्हॉइस व हायब्रिड असिस्टंट</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans Devanagari', 'system-ui', '-apple-system', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.78; }
+      70% { transform: scale(1.32); opacity: 0; }
+      100% { transform: scale(1.32); opacity: 0; }
+    }
+    @keyframes waveBar {
+      0%, 100% { height: 6px; }
+      50% { height: 24px; }
+    }
+    @keyframes miraFloat {
+      0%, 100% { transform: translateY(0px) scale(1); }
+      50% { transform: translateY(-6px) scale(1.03); }
+    }
+    @keyframes orbGlow {
+      0%, 100% { box-shadow: 0 0 14px rgba(239, 68, 68, 0.5), inset 0 2px 6px rgba(255,255,255,0.4); }
+      50% { box-shadow: 0 0 26px rgba(239, 68, 68, 0.85), inset 0 2px 10px rgba(255,255,255,0.65); }
+    }
+    .mic-pulse::before {
+      content: '';
+      position: absolute;
+      inset: -6px;
+      border-radius: 9999px;
+      background: rgba(220, 38, 38, 0.5);
+      animation: pulseRing 1.4s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+      pointer-events: none;
+    }
+    .mira-3d-badge {
+      background: linear-gradient(145deg, #ef4444 0%, #dc2626 52%, #991b1b 100%);
+      box-shadow: 0 10px 25px -5px rgba(220, 38, 38, 0.55), inset 0 2px 4px rgba(255, 255, 255, 0.45), inset 0 -3px 6px rgba(127, 29, 29, 0.65);
+      border: 2px solid rgba(255, 255, 255, 0.92);
+      animation: miraFloat 2.2s ease-in-out infinite;
+    }
+    .mira-orb {
+      background: radial-gradient(circle at 30% 30%, #ffffff 0%, #f87171 28%, #dc2626 68%, #7f1d1d 100%);
+      animation: orbGlow 2.4s ease-in-out infinite;
+    }
+    .mira-orb.speaking {
+      background: radial-gradient(circle at 30% 30%, #ffffff 0%, #34d399 28%, #059669 68%, #064e3b 100%);
+    }
+    .wave-bar {
+      width: 4px;
+      height: 8px;
+      border-radius: 9999px;
+      background: linear-gradient(180deg, #ef4444, #ffffff);
+      transition: height 0.15s ease;
+    }
+    .listening .wave-bar, .speaking-wave .wave-bar {
+      animation: waveBar 0.75s ease-in-out infinite;
+    }
+    .listening .wave-bar:nth-child(2), .speaking-wave .wave-bar:nth-child(2) { animation-delay: 0.1s; }
+    .listening .wave-bar:nth-child(3), .speaking-wave .wave-bar:nth-child(3) { animation-delay: 0.2s; }
+    .listening .wave-bar:nth-child(4), .speaking-wave .wave-bar:nth-child(4) { animation-delay: 0.3s; }
+    .listening .wave-bar:nth-child(5), .speaking-wave .wave-bar:nth-child(5) { animation-delay: 0.15s; }
+    .listening .wave-bar:nth-child(6), .speaking-wave .wave-bar:nth-child(6) { animation-delay: 0.25s; }
+    .listening .wave-bar:nth-child(7), .speaking-wave .wave-bar:nth-child(7) { animation-delay: 0.05s; }
+    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex flex-col antialiased selection:bg-red-500/30">
+
+  <!-- 5-Second Red-and-White 3D Floating "MIRA" Overlay -->
+  <div id="miraFloatingOverlay" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
+    <div class="mira-3d-badge px-6 py-2.5 rounded-full flex items-center gap-2.5 text-white">
+      <span class="w-2.5 h-2.5 rounded-full bg-white animate-ping"></span>
+      <span class="font-black tracking-widest text-sm sm:text-base drop-shadow">MIRA</span>
+      <span class="text-xs font-semibold text-red-100">सक्रिय आहे</span>
+    </div>
+  </div>
+
+  <!-- Lock / Screen-Off Background Wake-Word Simulator Overlay -->
+  <div id="sleepScreenOverlay" class="hidden fixed inset-0 z-50 bg-black text-white flex flex-col items-center justify-between py-12 px-6 select-none">
+    <div class="w-full max-w-md flex items-center justify-between text-xs text-slate-400">
+      <span class="flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+        मायरा बॅकग्राउंड सेवा सक्रिय
+      </span>
+      <span id="sleepModeBadge">ऑफलाईन + ऑनलाईन</span>
+    </div>
+
+    <div class="text-center space-y-4">
+      <div id="sleepClock" class="text-6xl sm:text-7xl font-extralight tracking-tight text-white/90">18:05</div>
+      <div id="sleepDate" class="text-sm text-slate-400">रविवार, २९ नोव्हेंबर</div>
+
+      <div class="pt-6 flex flex-col items-center gap-3">
+        <div class="w-16 h-16 rounded-full bg-red-600/20 border border-red-500/50 flex items-center justify-center relative">
+          <span class="absolute inset-0 rounded-full bg-red-500/20 animate-ping"></span>
+          <i data-lucide="mic" class="w-7 h-7 text-red-400"></i>
+        </div>
+        <p class="text-sm font-medium text-slate-200">स्क्रीन बंद आहे — फक्त <span class="text-red-400 font-bold">"मायरा"</span> बोला</p>
+        <p id="sleepTranscript" class="text-xs text-slate-400 min-h-[1.25rem]">बॅकग्राउंडमध्ये वेक-वर्ड ऐकत आहे...</p>
+      </div>
+    </div>
+
+    <div class="w-full max-w-md flex flex-col sm:flex-row items-center justify-center gap-2.5">
+      <button id="simulateWakeBtn" type="button" class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-red-600/30">
+        <i data-lucide="sparkles" class="w-4 h-4"></i>
+        "मायरा, ५ मिनिटांचा टायमर लाव" टेस्ट करा
+      </button>
+      <button id="exitSleepBtn" type="button" class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold cursor-pointer">
+        स्क्रीन अनलॉक करा
+      </button>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-red-500 via-red-600 to-rose-800 border border-white/40 flex items-center justify-center shadow-md shadow-red-600/30 shrink-0">
+          <span class="text-white font-black text-xs tracking-tight">M</span>
+        </div>
+        <div class="truncate">
+          <h1 class="text-base sm:text-lg font-bold tracking-tight leading-tight flex items-center gap-1.5">
+            <span>मायरा AI</span>
+            <span class="hidden sm:inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300 tracking-wide">MIRA PRO</span>
+          </h1>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">ElevenLabs व्हॉइस • वेक-वर्ड • कठीण टास्क इंजिन</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <!-- Background Wake-Word Toggle -->
+        <button id="wakeWordToggleBtn" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer" title="बॅकग्राउंड 'मायरा' वेक-वर्ड मोड">
+          <i data-lucide="radio" class="w-3.5 h-3.5"></i>
+          <span id="wakeWordLabel" class="hidden md:inline">"मायरा" वेक: चालू</span>
+        </button>
+
+        <!-- Screen Sleep Test Button -->
+        <button id="sleepTestBtn" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white border border-slate-700 transition cursor-pointer" title="स्क्रीन बंद करून 'मायरा' वेक-वर्ड तपासा">
+          <i data-lucide="power" class="w-3.5 h-3.5 text-red-400"></i>
+          <span class="hidden sm:inline">स्क्रीन बंद टेस्ट</span>
+        </button>
+
+        <!-- Language Select -->
+        <select id="langSelect" aria-label="भाषा निवडा" class="text-xs sm:text-sm font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500 cursor-pointer">
+          <option value="mr-IN">मराठी</option>
+          <option value="hi-IN">हिन्दी</option>
+          <option value="en-IN">English</option>
+        </select>
+
+        <!-- Online / Offline Toggle -->
+        <button id="modeToggleBtn" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer" title="ऑनलाईन / ऑफलाईन मोड बदला">
+          <span id="modeDot" class="w-2 h-2 rounded-full"></span>
+          <span id="modeLabel">ऑनलाईन</span>
+        </button>
+
+        <!-- TTS Toggle -->
+        <button id="ttsToggleBtn" type="button" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer" title="आवाज उत्तर चालू/बंद">
+          <i id="ttsIcon" data-lucide="volume-2" class="w-4 h-4"></i>
+        </button>
+
+        <!-- Settings -->
+        <button id="openSettingsBtn" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-300 text-xs font-semibold transition cursor-pointer" title="API Keys व ElevenLabs आवाज सेटिंग्ज">
+          <i data-lucide="settings" class="w-4 h-4"></i>
+          <span class="hidden lg:inline">API / आवाज</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+    <!-- Left Column: MIRA Voice Assistant & Dictation -->
+    <section class="lg:col-span-7 flex flex-col bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden min-h-[540px] lg:h-[calc(100vh-6.2rem)]">
+
+      <!-- Mode Switcher & MIRA Orb Bar -->
+      <div class="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-900/60">
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800">
+            <button id="assistantViewBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer bg-white dark:bg-slate-700 text-red-600 dark:text-red-400 shadow-sm">
+              मायरा चॅट
+            </button>
+            <button id="dictationViewBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white">
+              व्हॉइस-टू-टेक्स्ट पॅड
+            </button>
+          </div>
+
+          <!-- Task Mode vs Personal Chat Mode -->
+          <button id="personaModeBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-red-400 transition cursor-pointer" title="टास्क मोड किंवा कॅज्युअल चॅट मोड बदला">
+            मोड: टास्क एक्झिक्युटर
+          </button>
+        </div>
+
+        <!-- Live MIRA Orb + Waveform Indicator -->
+        <div id="waveContainer" class="flex items-center gap-2">
+          <div id="miraOrb" class="mira-orb w-5 h-5 rounded-full shrink-0"></div>
+          <div class="flex items-center gap-1 h-7 px-1">
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+          </div>
+          <span id="listenStatusText" class="text-xs font-medium text-slate-500 dark:text-slate-400">तयार आहे</span>
+        </div>
+      </div>
+
+      <!-- Assistant Chat View -->
+      <div id="assistantView" class="flex-1 flex flex-col min-h-0">
+        <!-- Quick Commands Strip -->
+        <div id="quickChipsContainer" class="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800/70 flex items-center gap-2 overflow-x-auto custom-scroll shrink-0">
+          <!-- Populated dynamically by language -->
+        </div>
+
+        <!-- Messages Feed -->
+        <div id="chatFeed" class="flex-1 overflow-y-auto custom-scroll p-4 space-y-3.5">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Live Interim Transcript Banner -->
+        <div id="interimBanner" class="hidden mx-4 mb-2 px-3 py-2 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs sm:text-sm text-red-700 dark:text-red-300 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0"></span>
+          <span id="interimText" class="truncate">मायरा ऐकत आहे...</span>
+        </div>
+
+        <!-- Input Bar -->
+        <div class="p-3 sm:p-4 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/90">
+          <form id="commandForm" class="flex items-center gap-2">
+            <button id="micBtn" type="button" class="relative w-12 h-12 rounded-full bg-gradient-to-br from-red-500 to-rose-700 hover:from-red-600 hover:to-rose-800 text-white flex items-center justify-center shadow-lg shadow-red-600/30 transition shrink-0 cursor-pointer" title="मायराला आदेश बोला">
+              <i id="micIcon" data-lucide="mic" class="w-5 h-5"></i>
+            </button>
+            <input id="commandInput" type="text" autocomplete="off" placeholder='आदेश बोला किंवा टाईप करा... (उदा. "मायरा, हॉटेल ऑटोमेशन रीलचा पूर्ण प्लॅन बनव आणि १० मिनिटांचा टायमर लाव")' class="flex-1 min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 placeholder:text-slate-400" />
+            <button type="submit" class="h-12 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold text-sm flex items-center gap-1.5 transition shrink-0 cursor-pointer">
+              <i data-lucide="send" class="w-4 h-4"></i>
+              <span class="hidden sm:inline">पाठवा</span>
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Dictation (Voice-to-Text) Pad View -->
+      <div id="dictationView" class="hidden flex-1 flex-col p-4 gap-3 min-h-0">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold">मायरा व्हॉइस-टू-टेक्स्ट डिक्टेशन पॅड</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">तुम्ही जे बोलाल ते थेट मराठी/हिन्दी/इंग्रजी युनिकोडमध्ये टाईप होईल.</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="dictationMicBtn" type="button" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
+              <i data-lucide="mic" class="w-3.5 h-3.5"></i>
+              <span id="dictationMicLabel">डिक्टेशन सुरू करा</span>
+            </button>
+            <button id="saveDictationNoteBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
+              <i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i>
+              <span>नोट सेव्ह</span>
+            </button>
+          </div>
+        </div>
+
+        <textarea id="dictationArea" class="flex-1 w-full rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-3.5 text-sm leading-relaxed resize-none focus:outline-none focus:ring-2 focus:ring-red-500" placeholder="इथे बोलायला सुरुवात करा किंवा टाईप करा..."></textarea>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span id="dictationStats">० शब्द • ० अक्षरे</span>
+          <div class="flex items-center gap-2">
+            <button id="copyDictationBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium flex items-center gap-1 cursor-pointer">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i> कॉपी
+            </button>
+            <button id="downloadDictationBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium flex items-center gap-1 cursor-pointer">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i> .TXT डाउनलोड
+            </button>
+            <button id="clearDictationBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/10 hover:bg-red-100 dark:hover:bg-red-500/20 text-red-600 dark:text-red-400 font-medium flex items-center gap-1 cursor-pointer">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> पुसा
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: Live Action Workspace (Tasks, Notes, Timers) -->
+    <section class="lg:col-span-5 flex flex-col bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden min-h-[460px] lg:h-[calc(100vh-6.2rem)]">
+      <!-- Tabs -->
+      <div class="px-3 pt-3 pb-2 border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 bg-slate-50/70 dark:bg-slate-900/60">
+        <button data-tab="tasks" type="button" class="workspace-tab flex-1 py-2 px-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-red-600 text-white shadow-sm">
+          <i data-lucide="check-square" class="w-4 h-4"></i>
+          <span>टास्क्स</span>
+          <span id="tasksCountBadge" class="text-[11px] px-1.5 py-0.5 rounded-full bg-white/20">0</span>
+        </button>
+        <button data-tab="notes" type="button" class="workspace-tab flex-1 py-2 px-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+          <i data-lucide="file-text" class="w-4 h-4"></i>
+          <span>नोट्स</span>
+          <span id="notesCountBadge" class="text-[11px] px-1.5 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700">0</span>
+        </button>
+        <button data-tab="timers" type="button" class="workspace-tab flex-1 py-2 px-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+          <i data-lucide="timer" class="w-4 h-4"></i>
+          <span>टायमर</span>
+          <span id="timersCountBadge" class="text-[11px] px-1.5 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700">0</span>
+        </button>
+      </div>
+
+      <!-- Tab: Tasks -->
+      <div id="tab-tasks" class="workspace-panel flex-1 flex flex-col min-h-0 p-4 gap-3">
+        <form id="manualTaskForm" class="flex gap-2">
+          <input id="manualTaskInput" type="text" placeholder="नवीन टास्क जोडा..." class="flex-1 min-w-0 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500" />
+          <button type="submit" class="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer shrink-0">जोडा</button>
+        </form>
+        <div id="tasksList" class="flex-1 overflow-y-auto custom-scroll space-y-2"></div>
+      </div>
+
+      <!-- Tab: Notes -->
+      <div id="tab-notes" class="workspace-panel hidden flex-1 flex flex-col min-h-0 p-4 gap-3">
+        <form id="manualNoteForm" class="flex gap-2">
+          <input id="manualNoteInput" type="text" placeholder="नवीन नोट लिहा..." class="flex-1 min-w-0 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500" />
+          <button type="submit" class="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer shrink-0">सेव्ह</button>
+        </form>
+        <div id="notesList" class="flex-1 overflow-y-auto custom-scroll space-y-2.5"></div>
+      </div>
+
+      <!-- Tab: Timers -->
+      <div id="tab-timers" class="workspace-panel hidden flex-1 flex flex-col min-h-0 p-4 gap-3">
+        <form id="manualTimerForm" class="flex gap-2">
+          <input id="manualTimerLabel" type="text" placeholder="लेबल (उदा. मीटिंग / फोकस)" class="flex-1 min-w-0 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500" />
+          <input id="manualTimerMins" type="number" min="1" max="180" value="5" class="w-16 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-red-500" title="मिनिटे" />
+          <button type="submit" class="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer shrink-0">सुरू</button>
+        </form>
+        <div id="timersList" class="flex-1 overflow-y-auto custom-scroll space-y-2.5"></div>
+      </div>
+
+      <!-- Status Footer -->
+      <div class="px-4 py-2.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+        <span id="voiceEngineBadge" class="font-medium truncate">आवाज: ब्राउझर TTS</span>
+        <span id="aiKeyBadge" class="font-medium text-red-600 dark:text-red-400 shrink-0">AI: बेसिक ऑनलाईन</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- Settings Modal (Google Gemini API + ElevenLabs AI Voice + Theme) -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto custom-scroll p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-bold flex items-center gap-2">
+          <i data-lucide="sliders" class="w-4 h-4 text-red-500"></i>
+          मायरा AI सेटिंग्ज (Google AI + ElevenLabs आवाज)
+        </h2>
+        <button id="closeSettingsBtn" type="button" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="space-y-4 text-sm">
+        <!-- Google Gemini API Key -->
+        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <label for="geminiKeyInput" class="text-xs font-bold text-slate-700 dark:text-slate-200">
+              1. Google Gemini API Key (ऑनलाईन कठीण टास्क्ससाठी)
+            </label>
+            <button id="testGeminiBtn" type="button" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer">
+              की टेस्ट करा
+            </button>
+          </div>
+          <input id="geminiKeyInput" type="password" placeholder="तुमची Google API Key इथे पेस्ट करा (ब्राउझरमध्येच सुरक्षित राहील)" class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-red-500" />
+          <p id="geminiTestStatus" class="text-[11px] text-slate-500 dark:text-slate-400">
+            टीप: तुमची की फक्त तुमच्या ब्राउझरमध्येच सेव्ह होते.
+          </p>
+        </div>
+
+        <!-- ElevenLabs AI Voice Section -->
+        <div class="p-3.5 rounded-xl bg-red-50/50 dark:bg-red-500/10 border border-red-200/70 dark:border-red-500/25 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <label for="elevenKeyInput" class="text-xs font-bold text-red-700 dark:text-red-300 flex items-center gap-1.5">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              2. ElevenLabs AI आवाज (मराठी / हिन्दी / English)
+            </label>
+            <button id="loadElevenVoicesBtn" type="button" class="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer">
+              माझे Voices लोड करा
+            </button>
+          </div>
+
+          <input id="elevenKeyInput" type="password" placeholder="ElevenLabs API Key (sk_...)" class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-red-500" />
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label for="elevenVoiceSelect" class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Voice निवडा</label>
+              <select id="elevenVoiceSelect" class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-red-500">
+                <option value="21m00Tcm4TlvDq8ikWAM">Rachel (डिफॉल्ट क्लियर व्हॉइस)</option>
+                <option value="EXAVITQu4vr4xnSDxMaL">Sarah (नॅचरल फीमेल)</option>
+                <option value="pNInz6obpgDQGcFmaJgB">Adam (डीप मेल)</option>
+                <option value="custom">कस्टम Voice ID वापरा</option>
+              </select>
+            </div>
+            <div>
+              <label for="elevenVoiceIdInput" class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">किंवा कस्टम Voice ID पेस्ट करा</label>
+              <input id="elevenVoiceIdInput" type="text" placeholder="उदा. 21m00Tcm4TlvDq8ikWAM" class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-red-500" />
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <span id="elevenStatusText" class="text-[11px] text-slate-600 dark:text-slate-300">मॉडेल: eleven_multilingual_v2</span>
+            <button id="testElevenBtn" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer">
+              <i data-lucide="play" class="w-3 h-3"></i> आवाज टेस्ट करा
+            </button>
+          </div>
+        </div>
+
+        <!-- Speech Rate -->
+        <div>
+          <div class="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+            <label for="speechRateRange">बोलण्याचा वेग (ऑफलाईन आवाज)</label>
+            <span id="speechRateVal">1.0x</span>
+          </div>
+          <input id="speechRateRange" type="range" min="0.7" max="1.5" step="0.1" value="1.0" class="w-full accent-red-600 cursor-pointer" />
+        </div>
+
+        <!-- Theme Toggle -->
+        <div class="flex items-center justify-between py-2 border-y border-slate-200/70 dark:border-slate-800">
+          <span class="text-xs font-semibold text-slate-600 dark:text-slate-300">डार्क / लाईट थीम</span>
+          <button id="themeToggleBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+            <i data-lucide="moon" class="w-3.5 h-3.5"></i>
+            <span id="themeLabel">डार्क मोड</span>
+          </button>
+        </div>
+
+        <!-- Reset & Save -->
+        <div class="flex items-center justify-between pt-1">
+          <button id="resetAllBtn" type="button" class="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline cursor-pointer">
+            सर्व चॅट, टास्क्स व नोट्स पुसा
+          </button>
+          <button id="saveSettingsBtn" type="button" class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer">
+            सेटिंग्ज सेव्ह करा
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs sm:text-sm font-medium shadow-xl transition-all"></div>
+
+  <script>
+    (() => {
+      // ---------- State & Storage ----------
+      const STORAGE_KEY = 'mira_ai_state_v3';
+      const WAKE_WORD_REGEX = /(मायरा|माइरा|mira|myra|meera)/i;
+
+      const defaultState = {
+        lang: 'mr-IN',
+        isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        manualOffline: false,
+        wakeWordEnabled: true,
+        isSleepScreen: false,
+        personaMode: 'task', // 'task' | 'chat'
+        ttsEnabled: true,
+        speechRate: 1.0,
+        theme: 'dark',
+        geminiKey: '',
+        elevenKey: '',
+        elevenVoiceId: '21m00Tcm4TlvDq8ikWAM',
+        elevenVoicesCache: [],
+        activeView: 'assistant',
+        activeTab: 'tasks',
+        dictationText: '',
+        tasks: [
+          { id: 't1', text: 'सकाळी १० वाजता प्रोजेक्ट मीटिंगची तयारी करा', done: false, priority: 'high', createdAt: Date.now() - 3600000 },
+          { id: 't2', text: 'सेटिंग्जमध्ये Google API Key आणि ElevenLabs Voice जोडा', done: false, priority: 'normal', createdAt: Date.now() - 1800000 }
+        ],
+        notes: [
+          { id: 'n1', text: 'ElevenLabs API Key आणि Voice ID जोडल्यास मायरा नैसर्गिक AI आवाजात मराठी/हिन्दी/इंग्रजी बोलते.', createdAt: Date.now() - 7200000 }
+        ],
+        timers: [],
+        messages: [
+          {
+            id: 'm0',
+            role: 'assistant',
+            mode: 'offline',
+            text: 'नमस्कार! मी मायरा AI (MIRA PRO) आहे. आता माझ्यामध्ये ElevenLabs AI आवाज, Google Gemini AI आणि बॅकग्राउंड "मायरा" वेक-वर्ड सपोर्ट जोडला आहे. वरच्या "API / आवाज" बटणावर क्लिक करून तुमच्या Keys सेव्ह करा आणि मला कोणताही कठीण टास्क सांगा!',
+            time: new Date().toLocaleTimeString('mr-IN', { hour: '2-digit', minute: '2-digit' })
+          }
+        ]
+      };
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return structuredClone(defaultState);
+          const parsed = JSON.parse(raw);
+          return { ...structuredClone(defaultState), ...parsed, isSleepScreen: false };
+        } catch (e) {
+          return structuredClone(defaultState);
+        }
+      }
+
+      let state = loadState();
+      let isListening = false;
+      let recognition = null;
+      let wakeRecognition = null;
+      let currentAudio = null;
+      let timerInterval = null;
+      let sleepClockInterval = null;
+      let toastTimeout = null;
+      let overlayTimeout = null;
+      let pendingResetConfirm = false;
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {}
+      }
+
+      // ---------- Helpers ----------
+      const $ = (id) => document.getElementById(id);
+
+      function uid(prefix) {
+        return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+      }
+
+      function normalizeDigits(str) {
+        const map = {
+          '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
+          '५': '5', '६': '6', '७': '7', '८': '8', '९': '9'
+        };
+        return String(str).replace(/[०-९]/g, (d) => map[d] || d);
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function showToast(msg) {
+        const el = $('toast');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => el.classList.add('hidden'), 3200);
+      }
+
+      function showMira3DOverlay() {
+        const el = $('miraFloatingOverlay');
+        el.classList.remove('hidden');
+        clearTimeout(overlayTimeout);
+        overlayTimeout = setTimeout(() => {
+          el.classList.add('hidden');
+        }, 5000);
+      }
+
+      function effectiveOnline() {
+        return !state.manualOffline && state.isOnline;
+      }
+
+      function nowTimeStr() {
+        return new Date().toLocaleTimeString(state.lang, { hour: '2-digit', minute: '2-digit' });
+      }
+
+      function setSpeakingUI(isSpeaking, label) {
+        const orb = $('miraOrb');
+        const wave = $('waveContainer');
+        const status = $('listenStatusText');
+        if (isSpeaking) {
+          orb.classList.add('speaking');
+          wave.classList.add('speaking-wave');
+          status.textContent = label || 'मायरा बोलत आहे...';
+        } else {
+          orb.classList.remove('speaking');
+          wave.classList.remove('speaking-wave');
+          if (!isListening) status.textContent = 'तयार आहे';
+        }
+      }
+
+      // Web Audio Chime
+      function playChime(type = 'timer') {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const freqs = type === 'wake' ? [523.25, 783.99] : [587.33, 880, 1174.66];
+          freqs.forEach((f, i) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = f;
+            gain.gain.setValueAtTime(0.001, ctx.currentTime + i * 0.14);
+            gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + i * 0.14 + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.14 + 0.32);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(ctx.currentTime + i * 0.14);
+            osc.stop(ctx.currentTime + i * 0.14 + 0.35);
+          });
+        } catch (e) {}
+      }
+
+      // ---------- ElevenLabs AI Voice + Offline Browser TTS Fallback ----------
+      function stopCurrentSpeech() {
+        if (currentAudio) {
+          try { currentAudio.pause(); currentAudio.currentTime = 0; } catch (e) {}
+          currentAudio = null;
+        }
+        if ('speechSynthesis' in window) {
+          try { window.speechSynthesis.cancel(); } catch (e) {}
+        }
+        setSpeakingUI(false);
+      }
+
+      async function speakWithElevenLabs(text, overrideKey, overrideVoiceId) {
+        const key = (overrideKey || state.elevenKey || '').trim();
+        const voiceId = (overrideVoiceId || state.elevenVoiceId || '21m00Tcm4TlvDq8ikWAM').trim();
+        if (!key || !voiceId) return false;
+
+        try {
+          setSpeakingUI(true, 'ElevenLabs आवाज...');
+          const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
+            method: 'POST',
+            headers: {
+              'xi-api-key': key,
+              'Content-Type': 'application/json',
+              'Accept': 'audio/mpeg'
+            },
+            body: JSON.stringify({
+              text: text.replace(/[*#`•]/g, '').slice(0, 500),
+              model_id: 'eleven_multilingual_v2',
+              voice_settings: { stability: 0.5, similarity_boost: 0.78 }
+            })
+          });
+
+          if (!res.ok) {
+            setSpeakingUI(false);
+            return false;
+          }
+
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          stopCurrentSpeech();
+          currentAudio = new Audio(url);
+          setSpeakingUI(true, 'मायरा बोलत आहे (ElevenLabs)');
+          currentAudio.onended = () => {
+            URL.revokeObjectURL(url);
+            setSpeakingUI(false);
+          };
+          currentAudio.onerror = () => {
+            URL.revokeObjectURL(url);
+            setSpeakingUI(false);
+          };
+          await currentAudio.play();
+          return true;
+        } catch (e) {
+          setSpeakingUI(false);
+          return false;
+        }
+      }
+
+      let cachedVoices = [];
+      function refreshVoices() {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          const v = window.speechSynthesis.getVoices();
+          if (v && v.length > 0) cachedVoices = v;
+        }
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        refreshVoices();
+        window.speechSynthesis.onvoiceschanged = refreshVoices;
+      }
+
+      function pickBestVoice(langCode) {
+        refreshVoices();
+        if (!cachedVoices.length) return null;
+        const prefix = langCode.slice(0, 2).toLowerCase();
+        // Exact language match first (e.g., mr-IN)
+        let v = cachedVoices.find((x) => x.lang.toLowerCase() === langCode.toLowerCase());
+        if (v) return v;
+        v = cachedVoices.find((x) => x.lang.toLowerCase().startsWith(prefix));
+        if (v) return v;
+        // For Marathi, Hindi (hi-IN) reads Devanagari script accurately when mr-IN isn't installed
+        if (prefix === 'mr') {
+          v = cachedVoices.find((x) => x.lang.toLowerCase().startsWith('hi'));
+          if (v) return v;
+        }
+        // Indian English or any default voice fallback
+        v = cachedVoices.find((x) => x.lang.toLowerCase() === 'en-in') || cachedVoices.find((x) => x.default) || cachedVoices[0];
+        return v;
+      }
+
+      async function speak(text, forceSpeak = false) {
+        if (!state.ttsEnabled && !forceSpeak) return;
+        stopCurrentSpeech();
+
+        // Use ElevenLabs when online & key is present
+        if (effectiveOnline() && state.elevenKey && state.elevenKey.trim().length > 8) {
+          const ok = await speakWithElevenLabs(text);
+          if (ok) return;
+        }
+
+        // Offline / Fallback Browser SpeechSynthesis
+        if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+          if (forceSpeak) showToast('या ब्राउझरमध्ये आवाज आउटपुट उपलब्ध नाही. ElevenLabs API Key वापरा.');
+          return;
+        }
+        try {
+          const clean = String(text).replace(/[*#`•]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 420);
+          if (!clean) return;
+          const utter = new SpeechSynthesisUtterance(clean);
+          const bestVoice = pickBestVoice(state.lang);
+          if (bestVoice) {
+            utter.voice = bestVoice;
+            utter.lang = bestVoice.lang;
+          } else {
+            utter.lang = state.lang;
+          }
+          utter.rate = state.speechRate || 1.0;
+          utter.pitch = 1.0;
+          utter.volume = 1.0;
+          utter.onstart = () => setSpeakingUI(true, 'मायरा बोलत आहे...');
+          utter.onend = () => setSpeakingUI(false);
+          utter.onerror = () => setSpeakingUI(false);
+
+          // Fix Chrome cancel() + speak() swallow bug & paused state
+          window.speechSynthesis.resume();
+          setTimeout(() => {
+            try {
+              window.speechSynthesis.resume();
+              window.speechSynthesis.speak(utter);
+            } catch (err) {
+              setSpeakingUI(false);
+            }
+          }, 60);
+        } catch (e) {
+          setSpeakingUI(false);
+        }
+      }
+
+      // ---------- Safe Math Evaluator ----------
+      function tryEvaluateMath(raw) {
+        let s = normalizeDigits(raw.toLowerCase());
+        const pctOf = s.match(/(\d+(?:\.\d+)?)\s*(?:%|टक्के|percent)\s*(?:of|चे|चा|ची|का)\s*(\d+(?:\.\d+)?)/);
+        if (pctOf) {
+          const p = parseFloat(pctOf[1]);
+          const base = parseFloat(pctOf[2]);
+          return { expr: `${p}% × ${base}`, result: +(base * p / 100).toFixed(4) };
+        }
+        const ofPct = s.match(/(\d+(?:\.\d+)?)\s*(?:चे|चा|ची|का)\s*(\d+(?:\.\d+)?)\s*(?:%|टक्के|percent)/);
+        if (ofPct) {
+          const base = parseFloat(ofPct[1]);
+          const p = parseFloat(ofPct[2]);
+          return { expr: `${p}% × ${base}`, result: +(base * p / 100).toFixed(4) };
+        }
+
+        s = s
+          .replace(/अधिक|प्लस|जमा|plus/g, '+')
+          .replace(/वजा|मायनस|घटा|minus/g, '-')
+          .replace(/गुणिले|गुणा|times|multiply|into|x/g, '*')
+          .replace(/भागिले|भागा|divided by|divide/g, '/');
+
+        const exprMatch = s.match(/(\d+(?:\.\d+)?(?:\s*[\+\-\*\/]\s*\d+(?:\.\d+)?)+)/);
+        if (!exprMatch) return null;
+        const expr = exprMatch[1].replace(/\s+/g, '');
+        const tokens = expr.match(/\d+(?:\.\d+)?|[\+\-\*\/]/g);
+        if (!tokens || tokens.length < 3) return null;
+
+        const pass1 = [];
+        let i = 0;
+        while (i < tokens.length) {
+          if (tokens[i] === '*' || tokens[i] === '/') {
+            const left = parseFloat(pass1.pop());
+            const right = parseFloat(tokens[i + 1]);
+            if (tokens[i] === '/' && right === 0) return { expr, result: 'अनंत (० ने भागता येत नाही)' };
+            pass1.push(tokens[i] === '*' ? left * right : left / right);
+            i += 2;
+          } else {
+            pass1.push(tokens[i]);
+            i += 1;
+          }
+        }
+        let acc = parseFloat(pass1[0]);
+        for (let j = 1; j < pass1.length; j += 2) {
+          const op = pass1[j];
+          const val = parseFloat(pass1[j + 1]);
+          acc = op === '+' ? acc + val : acc - val;
+        }
+        if (Number.isNaN(acc)) return null;
+        return { expr, result: Number.isInteger(acc) ? acc : +acc.toFixed(4) };
+      }
+
+      // ---------- Deep Complex Task Breakdown Engine (Offline) ----------
+      function generateDeepOfflinePlan(goal) {
+        const cleanGoal = goal
+          .replace(/(मायरा|mira|प्लॅन बनव|योजना बनव|प्लॅन कर|पूर्ण प्लॅन|प्रोजेक्ट प्लॅन|make a plan|plan for|steps for|योजना बनाओ)/gi, '')
+          .trim() || goal;
+        const lower = cleanGoal.toLowerCase();
+
+        let steps = [];
+        let noteSummary = '';
+        let autoTimerMins = 0;
+
+        if (/(बिझनेस|business|हॉटेल|hotel|ऑटोमेशन|automation|क्लायंट|client|विक्री|marketing|रील|reel)/.test(lower)) {
+          steps = [
+            `१. लक्ष्य व ऑफर ठरवा: "${cleanGoal}" साठी मुख्य ग्राहक आणि सर्व्हिस पॅकेज निश्चित करा`,
+            `२. स्क्रिप्ट व डेमो तयारी: ३० सेकंदांची प्रभावी ऑफर स्क्रिप्ट व डेमो वर्कफ्लो तयार करा`,
+            `३. आउटरीच यादी: स्थानिक १० संभाव्य क्लायंट्सची यादी करून संपर्क साधा`,
+            `४. फॉलो-अप व क्लोजिंग: प्रतिसाद आलेल्या क्लायंट्सना लाईव्ह डेमो दाखवून डील फायनल करा`
+          ];
+          noteSummary = `प्रोजेक्ट ब्रीफ (${cleanGoal}): मुख्य फोकस — डेमो तयारी, स्थानिक क्लायंट आउटरीच आणि २४ तासांत फॉलो-अप.`;
+          autoTimerMins = 25;
+        } else if (/(ॲप|app|कोड|code|वेबसाईट|website|android|प्रोजेक्ट|project|सॉफ्टवेअर)/.test(lower)) {
+          steps = [
+            `१. आर्किटेक्चर व फीचर्स: "${cleanGoal}" साठी आवश्यक मॉड्यूल्स, APIs आणि डेटा फ्लो लिहा`,
+            `२. कोर प्रोटोटाईप: मुख्य फंक्शनॅलिटी (UI + लॉजिक) तयार करून लोकल टेस्ट करा`,
+            `३. ऑफलाईन व एरर हँडलिंग: नेटवर्क नसतानाचे फॉलबॅक आणि परवानग्या तपासा`,
+            `४. फायनल बिल्ड व टेस्टिंग: रिअल डिव्हाइसवर परफॉर्मन्स व बग्स तपासून रिलीज करा`
+          ];
+          noteSummary = `तांत्रिक रोडमॅप (${cleanGoal}): आर्किटेक्चर -> कोर बिल्ड -> ऑफलाईन फॉलबॅक -> डिव्हाइस टेस्टिंग.`;
+          autoTimerMins = 30;
+        } else if (/(अभ्यास|study|परीक्षा|exam|शिका|learn)/.test(lower)) {
+          steps = [
+            `१. अभ्यासक्रम विभागणी: "${cleanGoal}" मधील कठीण व सोपे विषय वेगळे करा`,
+            `२. २५ मिनिटे फोकस सत्र: पहिल्या महत्त्वाच्या टॉपिकच्या शॉर्ट नोट्स काढा`,
+            `३. सराव व प्रश्नपत्रिका: मुख्य प्रश्न सोडवून चुका नोंदवा`,
+            `४. उजळणी: झोपण्यापूर्वी १० मिनिटे सर्व नोट्सची उजळणी करा`
+          ];
+          noteSummary = `अभ्यास प्लॅन (${cleanGoal}): पोमोडोरो पद्धतीने २५ मिनिटे फोकस + ५ मिनिटे ब्रेक.`;
+          autoTimerMins = 25;
+        } else {
+          steps = [
+            `१. स्पष्ट ध्येय: "${cleanGoal}" पूर्ण करण्यासाठी नेमका निकाल व अंतिम वेळ ठरवा`,
+            `२. संसाधने गोळा करा: लागणारी माहिती, साधने आणि संपर्क एका ठिकाणी ठेवा`,
+            `३. पहिला कृती टप्पा: सर्वात महत्त्वाचा भाग लगेच सुरू करून पूर्ण करा`,
+            `४. तपासणी व सुधारणा: काम पूर्ण झाल्यावर गुणवत्ता तपासून अंतिम रूप द्या`
+          ];
+          noteSummary = `ॲक्शन ब्रीफ (${cleanGoal}): ४ टप्प्यांत विभागलेले काम टास्क्समध्ये जोडले आहे.`;
+        }
+
+        [...steps].reverse().forEach((step, idx) => {
+          state.tasks.unshift({
+            id: uid('t'),
+            text: step,
+            done: false,
+            priority: idx === steps.length - 1 ? 'high' : 'normal',
+            createdAt: Date.now()
+          });
+        });
+
+        if (noteSummary) {
+          state.notes.unshift({ id: uid('n'), text: noteSummary, createdAt: Date.now() });
+        }
+
+        if (autoTimerMins > 0) {
+          state.timers.unshift({
+            id: uid('tm'),
+            label: `फोकस: ${cleanGoal.slice(0, 24)}`,
+            totalSeconds: autoTimerMins * 60,
+            remainingSeconds: autoTimerMins * 60,
+            running: true
+          });
+          ensureTimerLoop();
+        }
+
+        state.activeTab = 'tasks';
+        return {
+          mode: 'offline',
+          reply: `"${cleanGoal}" साठी सविस्तर ४-टप्प्यांचा ॲक्शन प्लॅन तयार करून टास्क्स व नोट्समध्ये जोडला आहे${autoTimerMins ? ` आणि ${autoTimerMins} मिनिटांचा फोकस टायमर सुरू केला आहे` : ''}:\n• ${steps.join('\n• ')}`
+        };
+      }
+
+      // ---------- Single Offline Command Executor ----------
+      function executeOfflineCommand(cmd) {
+        const raw = cmd.replace(WAKE_WORD_REGEX, '').replace(/^[,:\s-]+/, '').trim();
+        if (!raw) {
+          showMira3DOverlay();
+          playChime('wake');
+          return { handled: true, mode: 'offline', reply: 'हो, मी मायरा ऐकत आहे! सांगा काय काम करू?' };
+        }
+        const lower = normalizeDigits(raw.toLowerCase());
+
+        if (/(स्क्रीन बंद|लॉक स्क्रीन|sleep screen|lock screen)/.test(lower)) {
+          enterSleepScreen();
+          return { handled: true, mode: 'offline', reply: 'स्क्रीन स्लीप मोड सुरू केला आहे. मला जागे करण्यासाठी फक्त "मायरा" बोला.' };
+        }
+
+        if (/(वेळ|किती वाजले|time|बजे|समय)/.test(lower) && !/(टायमर|timer|रिमाइंडर|reminder)/.test(lower)) {
+          const t = new Date().toLocaleTimeString(state.lang, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          return { handled: true, mode: 'offline', reply: `आत्ताची वेळ: ${t} आहे.` };
+        }
+        if (/(तारीख|आजचा वार|आज कोणता दिवस|date|today)/.test(lower) && !/(टास्क|task|नोट|note)/.test(lower)) {
+          const d = new Date().toLocaleDateString(state.lang, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+          return { handled: true, mode: 'offline', reply: `आजची तारीख: ${d} आहे.` };
+        }
+
+        if (/(डार्क मोड|dark mode|काळी थीम)/.test(lower)) {
+          state.theme = 'dark';
+          applyTheme();
+          return { handled: true, mode: 'offline', reply: 'डार्क मोड चालू केला आहे.' };
+        }
+        if (/(लाईट मोड|light mode|पांढरी थीम)/.test(lower)) {
+          state.theme = 'light';
+          applyTheme();
+          return { handled: true, mode: 'offline', reply: 'लाईट मोड चालू केला आहे.' };
+        }
+
+        if (/(ऑफलाईन मोड|offline mode|ऑफलाइन जा)/.test(lower)) {
+          state.manualOffline = true;
+          return { handled: true, mode: 'offline', reply: 'ऑफलाईन मोड चालू केला आहे. आता सर्व टास्क्स पूर्णपणे ऑफलाईन चालतील.' };
+        }
+        if (/(ऑनलाईन मोड|online mode|ऑनलाइन जा)/.test(lower)) {
+          state.manualOffline = false;
+          return { handled: true, mode: 'offline', reply: 'ऑनलाईन हायब्रिड मोड चालू केला आहे.' };
+        }
+
+        if (/(टायमर|timer|अलार्म|alarm|रिमाइंडर|reminder)/.test(lower)) {
+          const numMatch = lower.match(/(\d+(?:\.\d+)?)\s*(सेकंद|sec|second|मिनिट|मिनिटांचा|मिनिटे|min|minute|तास|तासाचा|hour|hr)/);
+          let seconds = 300;
+          let durationText = '५ मिनिटे';
+          if (numMatch) {
+            const val = parseFloat(numMatch[1]);
+            const unit = numMatch[2];
+            if (/सेकंद|sec/.test(unit)) {
+              seconds = Math.max(5, Math.round(val));
+              durationText = `${val} सेकंद`;
+            } else if (/तास|hour|hr/.test(unit)) {
+              seconds = Math.round(val * 3600);
+              durationText = `${val} तास`;
+            } else {
+              seconds = Math.round(val * 60);
+              durationText = `${val} मिनिटे`;
+            }
+          }
+          const label = raw
+            .replace(/(\d+|[०-९]+)\s*(सेकंद|सेकंदांचा|sec|seconds?|मिनिट|मिनिटांचा|मिनिटे|mins?|minutes?|तास|तासाचा|hours?|hrs?)/gi, '')
+            .replace(/(टायमर लाव|टायमर सेट कर|टायमर|timer|set timer|रिमाइंडर सेट कर|रिमाइंडर|reminder|अलार्म)/gi, '')
+            .trim() || 'मायरा टायमर';
+
+          state.timers.unshift({
+            id: uid('tm'),
+            label,
+            totalSeconds: seconds,
+            remainingSeconds: seconds,
+            running: true
+          });
+          state.activeTab = 'timers';
+          ensureTimerLoop();
+          return { handled: true, mode: 'offline', reply: `"${label}" साठी ${durationText} टायमर सुरू केला आहे.` };
+        }
+
+        if (/(प्लॅन बनव|योजना बनव|प्लॅन कर|पूर्ण प्लॅन|प्रोजेक्ट प्लॅन|make a plan|plan for|steps for|कठीण टास्क|योजना बनाओ)/.test(lower)) {
+          return { handled: true, ...generateDeepOfflinePlan(raw) };
+        }
+
+        if (/(नोट लिही|नोट जोड|नोट सेव्ह|note|लिहून ठेव|नोट बनाओ)/.test(lower) && !/(दाखव|show|list)/.test(lower)) {
+          const content = raw
+            .replace(/(नोट लिही|नोट जोड|नोट सेव्ह कर|नोट सेव्ह|लिहून ठेव|add note|save note|note|नोट बनाओ|की|कि|:)/gi, '')
+            .trim();
+          if (content) {
+            state.notes.unshift({ id: uid('n'), text: content, createdAt: Date.now() });
+            state.activeTab = 'notes';
+            return { handled: true, mode: 'offline', reply: `नवीन नोट सेव्ह केली आहे: "${content}"` };
+          }
+        }
+
+        if (/(नोट्स दाखव|माझ्या नोट्स|show notes|list notes)/.test(lower)) {
+          state.activeTab = 'notes';
+          if (state.notes.length === 0) return { handled: true, mode: 'offline', reply: 'सध्या कोणत्याही नोट्स सेव्ह नाहीत.' };
+          const list = state.notes.slice(0, 5).map((n, i) => `${i + 1}. ${n.text}`).join('\n');
+          return { handled: true, mode: 'offline', reply: `तुमच्या ${state.notes.length} नोट्स आहेत:\n${list}` };
+        }
+
+        if (/(टास्क पूर्ण|काम पूर्ण|complete task|mark done)/.test(lower)) {
+          const firstOpen = state.tasks.find((t) => !t.done);
+          if (firstOpen) {
+            firstOpen.done = true;
+            state.activeTab = 'tasks';
+            return { handled: true, mode: 'offline', reply: `टास्क पूर्ण झाला म्हणून नोंदवले: "${firstOpen.text}"` };
+          }
+          return { handled: true, mode: 'offline', reply: 'सध्या कोणताही प्रलंबित टास्क नाही!' };
+        }
+
+        if (/(टास्क दाखव|टास्क्स दाखव|यादी दाखव|माझी कामे|show tasks|list tasks)/.test(lower)) {
+          state.activeTab = 'tasks';
+          const open = state.tasks.filter((t) => !t.done);
+          if (open.length === 0) return { handled: true, mode: 'offline', reply: 'सध्या कोणतेही प्रलंबित टास्क्स नाहीत. छान!' };
+          const list = open.slice(0, 5).map((t, i) => `${i + 1}. ${t.text}`).join('\n');
+          return { handled: true, mode: 'offline', reply: `तुमचे ${open.length} प्रलंबित टास्क्स आहेत:\n${list}` };
+        }
+
+        if (/(टास्क जोड|काम जोड|यादीत जोड|आठवण करून दे|add task|new task|todo|टास्क बनाओ)/.test(lower)) {
+          const isHigh = /(महत्त्वाचे|urgent|important|तातडीचे|जरूरी)/.test(lower);
+          const content = raw
+            .replace(/(टास्क जोड|काम जोड|यादीत जोड|आठवण करून दे|add task|new task|todo|टास्क बनाओ|टास्क|महत्त्वाचे|urgent|important|:)/gi, '')
+            .trim();
+          if (content) {
+            state.tasks.unshift({
+              id: uid('t'),
+              text: content,
+              done: false,
+              priority: isHigh ? 'high' : 'normal',
+              createdAt: Date.now()
+            });
+            state.activeTab = 'tasks';
+            return { handled: true, mode: 'offline', reply: `टास्क जोडला आहे${isHigh ? ' (उच्च प्राधान्य)' : ''}: "${content}"` };
+          }
+        }
+
+        const mathRes = tryEvaluateMath(raw);
+        if (mathRes) {
+          return { handled: true, mode: 'offline', reply: `गणित उत्तर: ${mathRes.expr} = ${mathRes.result}` };
+        }
+
+        if (/(डिक्टेशन|व्हॉइस टू टेक्स्ट|dictation|type mode)/.test(lower)) {
+          state.activeView = 'dictation';
+          return { handled: true, mode: 'offline', reply: 'मायरा व्हॉइस-टू-टेक्स्ट डिक्टेशन पॅड उघडला आहे.' };
+        }
+
+        if (/(चॅट पुसा|इतिहास पुसा|clear chat)/.test(lower)) {
+          state.messages = [];
+          return { handled: true, mode: 'offline', reply: 'चॅट इतिहास साफ केला आहे.' };
+        }
+
+        // Natural Marathi / Hindi / English conversational responses
+        if (/(तू काय करते|तु काय करते|तु काय करतेस|तू काय करू शकते|तुला काय जमत|what do you do|what can you do|तुम क्या करती हो)/.test(lower)) {
+          return {
+            handled: true,
+            mode: 'offline',
+            reply: 'मी तुमची वैयक्तिक मायरा AI असिस्टंट आहे! मी तुमचे टास्क्स, नोट्स, टायमर, गणितं आणि प्रोजेक्ट प्लॅन्स एका आवाजात तयार करते, तसेच ऑनलाईन मोडमध्ये तुमच्या कठीण प्रश्नांची उत्तरे देते आणि तुमच्याशी मराठीत गप्पाही मारते. सांगा, आत्ता काय करू?'
+          };
+        }
+
+        if (/(तू कोण आहे|तु कोण आहे|तुझं नाव काय|तुझे नाव काय|who are you|your name|तुम कौन हो)/.test(lower)) {
+          return {
+            handled: true,
+            mode: 'offline',
+            reply: 'मी मायरा AI (MIRA AI) आहे — तुमची स्मार्ट मराठी, हिन्दी आणि इंग्रजी व्हॉइस असिस्टंट!'
+          };
+        }
+
+        if (/(कशी आहेस|कसा आहेस|कशी आहे|how are you|कैसी हो|क्या हाल)/.test(lower)) {
+          return {
+            handled: true,
+            mode: 'offline',
+            reply: 'मी एकदम मस्त आणि तयार आहे! तुम्ही कसे आहात? आज कोणतं काम पूर्ण करायचं आहे?'
+          };
+        }
+
+        if (/(जोक सांग|विनोद सांग|मस्करी|tell me a joke|joke|चुटकुला)/.test(lower)) {
+          const jokes = [
+            'शिक्षक: बंड्या, सर्वात वेगवान गोष्ट कोणती? बंड्या: सर, आईने चप्पल उचलल्यावर माझी पळण्याची स्पीड!',
+            'मित्र १: यार माझा फोन खूप स्लो झालाय. मित्र २: मग त्याला चार्जरऐवजी कॉफी पाजून बघ!'
+          ];
+          return { handled: true, mode: 'offline', reply: jokes[Math.floor(Math.random() * jokes.length)] };
+        }
+
+        if (/(धन्यवाद|थँक्यू|थँक्स|thank you|thanks|शुक्रिया)/.test(lower)) {
+          return { handled: true, mode: 'offline', reply: 'तुमचे स्वागत आहे! कधीही हाक मारा, मी नेहमी तयार आहे.' };
+        }
+
+        if (/(गुड मॉर्निंग|शुभ सकाळ|good morning)/.test(lower)) {
+          return { handled: true, mode: 'offline', reply: 'शुभ सकाळ! आजचा दिवस खूप छान जावो. आजचे टास्क्स सुरू करायचे का?' };
+        }
+
+        if (/(गुड नाईट|शुभ रात्री|good night)/.test(lower)) {
+          return { handled: true, mode: 'offline', reply: 'शुभ रात्री! छान आराम करा, उद्या पुन्हा भेटूया.' };
+        }
+
+        if (/^(नमस्कार|हॅलो|हाय|hello|hi|hey|मदत|help)$/.test(lower) || /^(नमस्कार|हॅलो|हाय|hello|hi|hey)\s+मायरा/.test(lower)) {
+          return {
+            handled: true,
+            mode: 'offline',
+            reply: 'नमस्कार! मी मायरा बोलत आहे. सांगा, आज मी तुमची काय मदत करू?'
+          };
+        }
+
+        return { handled: false };
+      }
+
+      // ---------- Online Engine (Google Gemini AI + Wikipedia Fallback) ----------
+      async function callGeminiAPI(key, promptText, jsonMode = true) {
+        const cleanKey = key.trim();
+        const body = {
+          contents: [{ role: 'user', parts: [{ text: promptText }] }]
+        };
+        if (jsonMode) {
+          body.generationConfig = { responseMimeType: 'application/json' };
+        }
+        // Vertex AI Express keys start with "AQ." while Google AI Studio keys start with "AIza"
+        const endpoints = cleanKey.startsWith('AQ.')
+          ? [
+              `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cleanKey)}`,
+              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cleanKey)}`
+            ]
+          : [
+              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cleanKey)}`,
+              `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cleanKey)}`
+            ];
+
+        let lastRes = null;
+        for (const url of endpoints) {
+          try {
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body)
+            });
+            if (res.ok) return res;
+            lastRes = res;
+          } catch (e) {}
+        }
+        return lastRes || new Response(null, { status: 500 });
+      }
+
+      async function executeOnlineQuery(query) {
+        if (state.geminiKey && state.geminiKey.trim().length > 10) {
+          try {
+            const langName = state.lang === 'mr-IN' ? 'Marathi (proper Devanagari Unicode)' : state.lang === 'hi-IN' ? 'Hindi (Devanagari)' : 'English';
+            const isChat = state.personaMode === 'chat';
+            const prompt = isChat
+              ? `You are MIRA AI (मायरा AI), a warm, witty personal voice assistant. Reply naturally and concisely in ${langName} as a friendly companion.\n\nUser: ${query}`
+              : `You are MIRA AI (मायरा AI), an advanced autonomous voice assistant. Respond in ${langName}.
+Return STRICT JSON only (no markdown fences) with this schema:
+{"reply":"concise helpful answer","tasks":["optional actionable task 1"],"note":"optional short summary note","timerMinutes":0}
+If the user asks for a complex task or plan, populate 3-5 concrete tasks in "tasks" and a concise summary in "note". Otherwise keep "tasks":[] and "note":"".\n\nUser: ${query}`;
+
+            const res = await callGeminiAPI(state.geminiKey, prompt, !isChat);
+            if (res.ok) {
+              const data = await res.json();
+              const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+              if (isChat && rawText.trim()) {
+                return { mode: 'online-ai', reply: rawText.trim() };
+              }
+              try {
+                const parsed = JSON.parse(rawText);
+                if (Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
+                  [...parsed.tasks].reverse().forEach((t) => {
+                    if (t && String(t).trim()) {
+                      state.tasks.unshift({ id: uid('t'), text: String(t).trim(), done: false, priority: 'normal', createdAt: Date.now() });
+                    }
+                  });
+                  state.activeTab = 'tasks';
+                }
+                if (parsed.note && String(parsed.note).trim()) {
+                  state.notes.unshift({ id: uid('n'), text: String(parsed.note).trim(), createdAt: Date.now() });
+                }
+                if (parsed.timerMinutes && Number(parsed.timerMinutes) > 0) {
+                  const secs = Math.round(Number(parsed.timerMinutes) * 60);
+                  state.timers.unshift({ id: uid('tm'), label: 'मायरा AI टायमर', totalSeconds: secs, remainingSeconds: secs, running: true });
+                  ensureTimerLoop();
+                }
+                if (parsed.reply) {
+                  return { mode: 'online-ai', reply: String(parsed.reply).trim() };
+                }
+              } catch (jsonErr) {
+                if (rawText.trim()) return { mode: 'online-ai', reply: rawText.trim() };
+              }
+            }
+          } catch (e) {}
+        }
+
+        // Public CORS-enabled Wikipedia Search + Summary
+        try {
+          const wikiLang = state.lang === 'mr-IN' ? 'mr' : state.lang === 'hi-IN' ? 'hi' : 'en';
+          const cleanQ = query.replace(/(मायरा|mira|बद्दल सांग|म्हणजे काय|काय आहे|कोण आहे|माहिती दे|what is|who is|tell me about|\?)/gi, '').trim() || query;
+          const searchUrl = `https://${wikiLang}.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(cleanQ)}&limit=1&namespace=0&format=json&origin=*`;
+          const sRes = await fetch(searchUrl);
+          if (sRes.ok) {
+            const sData = await sRes.json();
+            const title = sData?.[1]?.[0];
+            if (title) {
+              const sumRes = await fetch(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
+              if (sumRes.ok) {
+                const sumData = await sumRes.json();
+                if (sumData?.extract) {
+                  return {
+                    mode: 'online',
+                    reply: `${sumData.extract}`,
+                    link: sumData.content_urls?.desktop?.page || `https://${wikiLang}.wikipedia.org/wiki/${encodeURIComponent(title)}`,
+                    linkLabel: `${title} — विकिपीडिया`
+                  };
+                }
+              }
+            }
+          }
+        } catch (e) {}
+
+        const isPlanIntent = /(प्लॅन|योजना|प्रोजेक्ट|बिझनेस|तयार कर|बनव|plan|steps|roadmap|task|कसं करू)/i.test(query);
+        if (isPlanIntent && state.personaMode !== 'chat') {
+          const plan = generateDeepOfflinePlan(query);
+          return {
+            mode: 'online',
+            reply: `${plan.reply}\n\nअधिक प्रगत AI कृतीसाठी "API / आवाज" मधून तुमची Google API Key सेव्ह करा किंवा Google वर शोधा.`,
+            link: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+            linkLabel: 'Google वर शोधा'
+          };
+        }
+
+        return {
+          mode: 'online',
+          reply: `मी तुमचा प्रश्न ऐकला: "${query}". थेट स्मार्ट AI संभाषणासाठी वरच्या "API / आवाज" बटणात तुमची Google API Key पेस्ट करून सेव्ह करा, किंवा खालील लिंकवरून लगेच उत्तर पाहा.`,
+          link: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+          linkLabel: 'Google वर उत्तर पाहा'
+        };
+      }
+
+      // ---------- Master Command Router ----------
+      async function handleCommand(rawInput) {
+        const text = rawInput.trim();
+        if (!text) return;
+
+        if (WAKE_WORD_REGEX.test(text)) {
+          showMira3DOverlay();
+        }
+
+        state.messages.push({
+          id: uid('m'),
+          role: 'user',
+          text,
+          time: nowTimeStr()
+        });
+        renderAll();
+        scrollChatToBottom();
+
+        const segments = text
+          .split(/\s+(?:आणि|नंतर|मग|तसेच|and then|then|और|फिर)\s+|;\s*/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+        const offlineReplies = [];
+        const unhandledSegments = [];
+
+        // In personal chat mode, still handle explicit timers/tasks/notes offline, send conversation online
+        for (const seg of segments) {
+          const res = executeOfflineCommand(seg);
+          if (res.handled) {
+            offlineReplies.push(res.reply);
+          } else {
+            unhandledSegments.push(seg);
+          }
+        }
+
+        if (unhandledSegments.length === 0) {
+          const combined = offlineReplies.join('\n\n');
+          state.messages.push({
+            id: uid('m'),
+            role: 'assistant',
+            mode: 'offline',
+            text: combined,
+            time: nowTimeStr()
+          });
+          saveState();
+          renderAll();
+          scrollChatToBottom();
+          speak(combined);
+          return;
+        }
+
+        const onlineQuery = unhandledSegments.join(' आणि ');
+        if (!effectiveOnline()) {
+          const isPlanIntent = /(प्लॅन|योजना|प्रोजेक्ट|बिझनेस|तयार कर|बनव|plan|steps|roadmap|task)/i.test(onlineQuery);
+          let offMsg = `सध्या ऑफलाईन मोड चालू आहे. तुम्ही मला टास्क्स, नोट्स, टायमर, गणितं किंवा प्रोजेक्ट प्लॅन सांगू शकता — किंवा ऑनलाईन मोड चालू करून कोणताही प्रश्न विचारा.`;
+          if (isPlanIntent) {
+            const plan = generateDeepOfflinePlan(onlineQuery);
+            offMsg = `ऑफलाईन मोडमध्ये मी या कामाचा प्लॅन तयार केला आहे:\n${plan.reply}`;
+          }
+          const combined = [...offlineReplies, offMsg].join('\n\n');
+          state.messages.push({
+            id: uid('m'),
+            role: 'assistant',
+            mode: 'offline',
+            text: combined,
+            time: nowTimeStr()
+          });
+          saveState();
+          renderAll();
+          scrollChatToBottom();
+          speak(combined);
+          return;
+        }
+
+        const thinkingId = uid('m');
+        state.messages.push({
+          id: thinkingId,
+          role: 'assistant',
+          mode: 'loading',
+          text: 'मायरा ऑनलाईन टास्क प्रक्रिया करत आहे...',
+          time: nowTimeStr()
+        });
+        renderChat();
+        scrollChatToBottom();
+
+        const onlineRes = await executeOnlineQuery(onlineQuery);
+        const finalReply = [...offlineReplies, onlineRes.reply].join('\n\n');
+
+        const idx = state.messages.findIndex((m) => m.id === thinkingId);
+        const msgObj = {
+          id: thinkingId,
+          role: 'assistant',
+          mode: onlineRes.mode,
+          text: finalReply,
+          link: onlineRes.link || null,
+          linkLabel: onlineRes.linkLabel || null,
+          time: nowTimeStr()
+        };
+        if (idx >= 0) state.messages[idx] = msgObj;
+        else state.messages.push(msgObj);
+
+        saveState();
+        renderAll();
+        scrollChatToBottom();
+        speak(finalReply);
+      }
+
+      // ---------- Sleep / Lock-Screen Wake-Word Engine ----------
+      function updateSleepClock() {
+        const now = new Date();
+        $('sleepClock').textContent = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        $('sleepDate').textContent = now.toLocaleDateString(state.lang, { weekday: 'long', day: 'numeric', month: 'long' });
+      }
+
+      function enterSleepScreen() {
+        state.isSleepScreen = true;
+        $('sleepScreenOverlay').classList.remove('hidden');
+        $('sleepModeBadge').textContent = effectiveOnline() ? 'ऑनलाईन + ऑफलाईन' : 'ऑफलाईन मोड';
+        $('sleepTranscript').textContent = 'बॅकग्राउंडमध्ये "मायरा" ऐकत आहे...';
+        updateSleepClock();
+        clearInterval(sleepClockInterval);
+        sleepClockInterval = setInterval(updateSleepClock, 10000);
+        startWakeWordBackgroundListener();
+      }
+
+      function exitSleepScreen(triggeredCommand = '') {
+        state.isSleepScreen = false;
+        $('sleepScreenOverlay').classList.add('hidden');
+        clearInterval(sleepClockInterval);
+        stopWakeWordBackgroundListener();
+        if (triggeredCommand) {
+          playChime('wake');
+          showMira3DOverlay();
+          handleCommand(triggeredCommand);
+        }
+      }
+
+      function startWakeWordBackgroundListener() {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition || !state.wakeWordEnabled) return;
+        stopWakeWordBackgroundListener();
+
+        try {
+          wakeRecognition = new SpeechRecognition();
+          wakeRecognition.lang = state.lang;
+          wakeRecognition.interimResults = true;
+          wakeRecognition.continuous = true;
+
+          wakeRecognition.onresult = (event) => {
+            let latest = '';
+            let isFinal = false;
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+              latest += event.results[i][0].transcript + ' ';
+              if (event.results[i].isFinal) isFinal = true;
+            }
+            const clean = latest.trim();
+            if (state.isSleepScreen && clean) {
+              $('sleepTranscript').textContent = `ऐकले: "${clean}"`;
+            }
+            if (WAKE_WORD_REGEX.test(clean) && isFinal) {
+              exitSleepScreen(clean);
+            }
+          };
+
+          wakeRecognition.onerror = () => {};
+          wakeRecognition.onend = () => {
+            if (state.isSleepScreen && state.wakeWordEnabled) {
+              setTimeout(() => {
+                if (state.isSleepScreen) startWakeWordBackgroundListener();
+              }, 600);
+            }
+          };
+
+          wakeRecognition.start();
+        } catch (e) {}
+      }
+
+      function stopWakeWordBackgroundListener() {
+        if (wakeRecognition) {
+          try { wakeRecognition.stop(); } catch (e) {}
+          wakeRecognition = null;
+        }
+      }
+
+      // ---------- Active Speech Recognition ----------
+      function startListening(targetMode) {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+          showToast('या ब्राउझरमध्ये थेट माईक उपलब्ध नाही — तुम्ही खाली टाईप करून सर्व कमांड्स वापरू शकता.');
+          return;
+        }
+
+        if (isListening && recognition) {
+          recognition.stop();
+          return;
+        }
+
+        stopWakeWordBackgroundListener();
+        stopCurrentSpeech();
+
+        try {
+          recognition = new SpeechRecognition();
+          recognition.lang = state.lang;
+          recognition.interimResults = true;
+          recognition.continuous = targetMode === 'dictation';
+
+          let finalTranscript = '';
+
+          recognition.onstart = () => {
+            isListening = true;
+            updateListeningUI(true);
+          };
+
+          recognition.onresult = (event) => {
+            let interim = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+              const transcript = event.results[i][0].transcript;
+              if (event.results[i].isFinal) {
+                finalTranscript += transcript + ' ';
+                if (targetMode === 'dictation') {
+                  state.dictationText = (state.dictationText ? state.dictationText + ' ' : '') + transcript.trim();
+                  $('dictationArea').value = state.dictationText;
+                  updateDictationStats();
+                  saveState();
+                }
+              } else {
+                interim += transcript;
+              }
+            }
+            if (targetMode === 'assistant') {
+              $('interimBanner').classList.remove('hidden');
+              $('interimText').textContent = (finalTranscript + interim).trim() || 'मायरा ऐकत आहे...';
+            }
+          };
+
+          recognition.onerror = (e) => {
+            isListening = false;
+            updateListeningUI(false);
+            $('interimBanner').classList.add('hidden');
+            if (e.error === 'not-allowed') {
+              showToast('मायक्रोफोन परवानगी नाकारली आहे. ब्राउझरमधून परवानगी द्या किंवा टाईप करा.');
+            } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
+              showToast('व्हॉइस ओळखण्यात अडचण आली. कृपया पुन्हा प्रयत्न करा.');
+            }
+          };
+
+          recognition.onend = () => {
+            isListening = false;
+            updateListeningUI(false);
+            $('interimBanner').classList.add('hidden');
+            if (targetMode === 'assistant' && finalTranscript.trim()) {
+              handleCommand(finalTranscript.trim());
+            }
+          };
+
+          recognition.start();
+        } catch (err) {
+          isListening = false;
+          updateListeningUI(false);
+          showToast('माईक सुरू करता आला नाही. तुम्ही मजकूर टाईप करून आदेश देऊ शकता.');
+        }
+      }
+
+      function updateListeningUI(active) {
+        const wave = $('waveContainer');
+        const status = $('listenStatusText');
+        const micBtn = $('micBtn');
+        const dictLabel = $('dictationMicLabel');
+
+        if (active) {
+          wave.classList.add('listening');
+          status.textContent = 'मायरा ऐकत आहे...';
+          status.classList.add('text-red-500');
+          micBtn.classList.add('mic-pulse');
+          dictLabel.textContent = 'थांबवा';
+        } else {
+          wave.classList.remove('listening');
+          status.textContent = 'तयार आहे';
+          status.classList.remove('text-red-500');
+          micBtn.classList.remove('mic-pulse');
+          dictLabel.textContent = 'डिक्टेशन सुरू करा';
+        }
+      }
+
+      // ---------- Timers Engine ----------
+      function ensureTimerLoop() {
+        if (timerInterval) return;
+        timerInterval = setInterval(() => {
+          let changed = false;
+          state.timers.forEach((tm) => {
+            if (tm.running && tm.remainingSeconds > 0) {
+              tm.remainingSeconds -= 1;
+              changed = true;
+              if (tm.remainingSeconds === 0) {
+                tm.running = false;
+                playChime('timer');
+                showMira3DOverlay();
+                showToast(`⏰ टायमर पूर्ण झाला: ${tm.label}`);
+                speak(`टायमर पूर्ण झाला. ${tm.label}`);
+              }
+            }
+          });
+          if (changed) {
+            saveState();
+            renderTimers();
+          }
+          if (!state.timers.some((t) => t.running)) {
+            clearInterval(timerInterval);
+            timerInterval = null;
+          }
+        }, 1000);
+      }
+
+      function formatMMSS(sec) {
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+
+      // ---------- Rendering ----------
+      const QUICK_CHIPS = {
+        'mr-IN': [
+          'मायरा, हॉटेल ऑटोमेशन बिझनेसचा पूर्ण प्लॅन बनव',
+          'मायरा, ५ मिनिटांचा टायमर लाव आणि मीटिंग नोट लिही',
+          'मायरा, २५०० चे १८ टक्के किती?',
+          'आत्ताची वेळ सांग',
+          'छत्रपती शिवाजी महाराज बद्दल सांग'
+        ],
+        'hi-IN': [
+          'मायरा, नया बिजनेस शुरू करने का पूरा प्लान बनाओ',
+          'मायरा, 5 मिनट का टाइमर लगाओ और मीटिंग नोट लिखो',
+          '1500 का 12 प्रतिशत कितना?'
+        ],
+        'en-IN': [
+          'Mira, make a plan for Android voice app launch',
+          'Mira, set 5 minute timer and add task review code',
+          '250 * 18'
+        ]
+      };
+
+      function applyTheme() {
+        const root = document.documentElement;
+        if (state.theme === 'dark') {
+          root.classList.add('dark');
+          $('themeLabel').textContent = 'डार्क मोड';
+        } else {
+          root.classList.remove('dark');
+          $('themeLabel').textContent = 'लाईट मोड';
+        }
+      }
+
+      function renderHeader() {
+        $('langSelect').value = state.lang;
+        const online = effectiveOnline();
+        const btn = $('modeToggleBtn');
+        const dot = $('modeDot');
+        const label = $('modeLabel');
+
+        if (online) {
+          btn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300';
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          label.textContent = 'ऑनलाईन';
+        } else {
+          btn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-300';
+          dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+          label.textContent = 'ऑफलाईन';
+        }
+
+        const wakeBtn = $('wakeWordToggleBtn');
+        const wakeLbl = $('wakeWordLabel');
+        if (state.wakeWordEnabled) {
+          wakeBtn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-red-50 dark:bg-red-500/15 border-red-200 dark:border-red-500/40 text-red-700 dark:text-red-300';
+          wakeLbl.textContent = '"मायरा" वेक: चालू';
+        } else {
+          wakeBtn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400';
+          wakeLbl.textContent = '"मायरा" वेक: बंद';
+        }
+
+        const ttsBtn = $('ttsToggleBtn');
+        ttsBtn.innerHTML = state.ttsEnabled
+          ? '<i data-lucide="volume-2" class="w-4 h-4 text-red-600 dark:text-red-400"></i>'
+          : '<i data-lucide="volume-x" class="w-4 h-4 text-slate-400"></i>';
+
+        $('personaModeBtn').textContent = state.personaMode === 'chat' ? 'मोड: कॅज्युअल चॅट' : 'मोड: टास्क एक्झिक्युटर';
+        $('aiKeyBadge').textContent = state.geminiKey ? 'AI: Gemini प्रो कनेक्टेड' : 'AI: बेसिक ऑनलाईन';
+        $('voiceEngineBadge').textContent = state.elevenKey ? 'आवाज: ElevenLabs AI ✓' : 'आवाज: ब्राउझर TTS (ऑफलाईन)';
+      }
+
+      function renderViews() {
+        const isAssistant = state.activeView === 'assistant';
+        $('assistantView').classList.toggle('hidden', !isAssistant);
+        $('assistantView').classList.toggle('flex', isAssistant);
+        $('dictationView').classList.toggle('hidden', isAssistant);
+        $('dictationView').classList.toggle('flex', !isAssistant);
+
+        $('assistantViewBtn').className = isAssistant
+          ? 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer bg-white dark:bg-slate-700 text-red-600 dark:text-red-400 shadow-sm'
+          : 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white';
+
+        $('dictationViewBtn').className = !isAssistant
+          ? 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer bg-white dark:bg-slate-700 text-red-600 dark:text-red-400 shadow-sm'
+          : 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white';
+
+        $('dictationArea').value = state.dictationText || '';
+        updateDictationStats();
+      }
+
+      function renderQuickChips() {
+        const chips = QUICK_CHIPS[state.lang] || QUICK_CHIPS['mr-IN'];
+        $('quickChipsContainer').innerHTML = chips.map((c) => `
+          <button type="button" data-chip="${escapeHtml(c)}" class="quick-chip shrink-0 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-500/20 hover:text-red-700 dark:hover:text-red-300 border border-slate-200/80 dark:border-slate-700 transition cursor-pointer">
+            ${escapeHtml(c)}
+          </button>
+        `).join('');
+      }
+
+      function renderChat() {
+        const feed = $('chatFeed');
+        feed.innerHTML = state.messages.map((m) => {
+          const isUser = m.role === 'user';
+          const badge = !isUser
+            ? (m.mode === 'offline'
+              ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">मायरा ऑफलाईन</span>'
+              : m.mode === 'online-ai'
+                ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300">मायरा Gemini AI</span>'
+                : m.mode === 'loading'
+                  ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 animate-pulse">प्रक्रिया सुरू</span>'
+                  : '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">मायरा ऑनलाईन</span>')
+            : '';
+
+          const linkHtml = m.link
+            ? `<a href="${escapeHtml(m.link)}" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-red-600 dark:text-red-400 hover:underline"><i data-lucide="external-link" class="w-3 h-3"></i>${escapeHtml(m.linkLabel || 'अधिक वाचा')}</a>`
+            : '';
+
+          return `
+            <div class="flex ${isUser ? 'justify-end' : 'justify-start'}">
+              <div class="max-w-[88%] sm:max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${
+                isUser
+                  ? 'bg-red-600 text-white rounded-br-sm'
+                  : 'bg-slate-100 dark:bg-slate-800/90 text-slate-800 dark:text-slate-100 rounded-bl-sm border border-slate-200/70 dark:border-slate-700/70'
+              }">
+                <div class="whitespace-pre-line break-words">${escapeHtml(m.text)}</div>
+                ${linkHtml}
+                <div class="mt-1.5 flex items-center justify-between gap-3 text-[10px] ${isUser ? 'text-red-200' : 'text-slate-400'}">
+                  <div class="flex items-center gap-2">
+                    <span>${badge}</span>
+                    ${!isUser && m.mode !== 'loading' ? `<button type="button" data-action="speak-msg" data-id="${m.id}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700/80 hover:bg-red-100 dark:hover:bg-red-500/30 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer" title="हा संदेश ऐका"><i data-lucide="volume-2" class="w-3 h-3"></i>ऐका</button>` : ''}
+                  </div>
+                  <span>${escapeHtml(m.time || '')}</span>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function scrollChatToBottom() {
+        const feed = $('chatFeed');
+        feed.scrollTop = feed.scrollHeight;
+      }
+
+      function renderTabs() {
+        document.querySelectorAll('.workspace-tab').forEach((btn) => {
+          const active = btn.dataset.tab === state.activeTab;
+          btn.className = active
+            ? 'workspace-tab flex-1 py-2 px-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-red-600 text-white shadow-sm'
+            : 'workspace-tab flex-1 py-2 px-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700';
+        });
+
+        ['tasks', 'notes', 'timers'].forEach((t) => {
+          const panel = $('tab-' + t);
+          const active = state.activeTab === t;
+          panel.classList.toggle('hidden', !active);
+          panel.classList.toggle('flex', active);
+        });
+
+        $('tasksCountBadge').textContent = state.tasks.filter((t) => !t.done).length;
+        $('notesCountBadge').textContent = state.notes.length;
+        $('timersCountBadge').textContent = state.timers.length;
+      }
+
+      function renderTasks() {
+        const container = $('tasksList');
+        if (state.tasks.length === 0) {
+          container.innerHTML = '<p class="text-xs text-slate-400 text-center py-8">अद्याप कोणतेही टास्क्स नाहीत. बोला: "मायरा, टास्क जोड..."</p>';
+          return;
+        }
+        container.innerHTML = state.tasks.map((t) => `
+          <div class="group flex items-start gap-2.5 p-3 rounded-xl border ${t.done ? 'bg-slate-50/60 dark:bg-slate-800/30 border-slate-200/60 dark:border-slate-800 opacity-70' : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/70'}">
+            <button type="button" data-action="toggle-task" data-id="${t.id}" class="mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition ${t.done ? 'bg-emerald-500 border-emerald-500 text-white' : 'border-slate-300 dark:border-slate-600 hover:border-red-500'}">
+              ${t.done ? '<i data-lucide="check" class="w-3.5 h-3.5"></i>' : ''}
+            </button>
+            <div class="flex-1 min-w-0">
+              <p class="text-sm leading-snug break-words ${t.done ? 'line-through text-slate-400' : ''}">${escapeHtml(t.text)}</p>
+              ${t.priority === 'high' && !t.done ? '<span class="inline-block mt-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300">उच्च प्राधान्य</span>' : ''}
+            </div>
+            <button type="button" data-action="delete-task" data-id="${t.id}" class="p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 cursor-pointer shrink-0" title="पुसा">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        `).join('');
+      }
+
+      function renderNotes() {
+        const container = $('notesList');
+        if (state.notes.length === 0) {
+          container.innerHTML = '<p class="text-xs text-slate-400 text-center py-8">कोणत्याही नोट्स नाहीत. बोला: "मायरा, नोट लिही..."</p>';
+          return;
+        }
+        container.innerHTML = state.notes.map((n) => `
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 space-y-2">
+            <p class="text-sm leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(n.text)}</p>
+            <div class="flex items-center justify-between text-[11px] text-slate-400">
+              <span>${new Date(n.createdAt).toLocaleTimeString(state.lang, { hour: '2-digit', minute: '2-digit' })}</span>
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-action="copy-note" data-id="${n.id}" class="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 cursor-pointer" title="कॉपी">
+                  <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" data-action="delete-note" data-id="${n.id}" class="p-1 rounded hover:bg-red-50 dark:hover:bg-red-500/10 text-slate-400 hover:text-red-500 cursor-pointer" title="पुसा">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      function renderTimers() {
+        const container = $('timersList');
+        if (state.timers.length === 0) {
+          container.innerHTML = '<p class="text-xs text-slate-400 text-center py-8">सध्या कोणताही टायमर नाही. बोला: "मायरा, ५ मिनिटांचा टायमर लाव"</p>';
+          return;
+        }
+        container.innerHTML = state.timers.map((tm) => {
+          const pct = tm.totalSeconds > 0 ? Math.round((tm.remainingSeconds / tm.totalSeconds) * 100) : 0;
+          return `
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-semibold truncate">${escapeHtml(tm.label)}</span>
+                <span class="text-lg font-mono font-bold ${tm.remainingSeconds === 0 ? 'text-red-500' : 'text-red-600 dark:text-red-400'}">${formatMMSS(tm.remainingSeconds)}</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                <div class="h-full bg-gradient-to-r from-red-500 to-rose-400 transition-all duration-500" style="width:${pct}%"></div>
+              </div>
+              <div class="flex items-center justify-end gap-1.5">
+                <button type="button" data-action="toggle-timer" data-id="${tm.id}" class="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer">
+                  ${tm.running ? 'थांबवा' : 'सुरू करा'}
+                </button>
+                <button type="button" data-action="reset-timer" data-id="${tm.id}" class="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-xs font-semibold cursor-pointer">
+                  रीसेट
+                </button>
+                <button type="button" data-action="delete-timer" data-id="${tm.id}" class="p-1.5 rounded-lg text-slate-400 hover:text-red-500 cursor-pointer">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function updateDictationStats() {
+        const val = $('dictationArea').value.trim();
+        const words = val ? val.split(/\s+/).length : 0;
+        const chars = val.length;
+        $('dictationStats').textContent = `${words} शब्द • ${chars} अक्षरे`;
+      }
+
+      function populateElevenVoiceDropdown() {
+        const select = $('elevenVoiceSelect');
+        const builtIn = [
+          { voice_id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel (डिफॉल्ट क्लियर)' },
+          { voice_id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah (नॅचरल फीमेल)' },
+          { voice_id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam (डीप मेल)' }
+        ];
+        const list = state.elevenVoicesCache && state.elevenVoicesCache.length > 0
+          ? state.elevenVoicesCache
+          : builtIn;
+
+        select.innerHTML = list.map((v) =>
+          `<option value="${escapeHtml(v.voice_id)}">${escapeHtml(v.name)}</option>`
+        ).join('') + '<option value="custom">कस्टम Voice ID वापरा</option>';
+
+        const match = list.find((v) => v.voice_id === state.elevenVoiceId);
+        select.value = match ? state.elevenVoiceId : 'custom';
+        $('elevenVoiceIdInput').value = state.elevenVoiceId || '';
+      }
+
+      function renderAll() {
+        applyTheme();
+        renderHeader();
+        renderViews();
+        renderQuickChips();
+        renderChat();
+        renderTabs();
+        renderTasks();
+        renderNotes();
+        renderTimers();
+        if (window.lucide) window.lucide.createIcons();
+      }
+
+      // ---------- Clipboard Helper ----------
+      function copyText(str) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(str).then(() => showToast('मजकूर कॉपी केला!')).catch(() => fallbackCopy(str));
+        } else {
+          fallbackCopy(str);
+        }
+      }
+      function fallbackCopy(str) {
+        const ta = document.createElement('textarea');
+        ta.value = str;
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('मजकूर कॉपी केला!');
+        } catch (e) {
+          showToast('कॉपी करता आले नाही.');
+        }
+        document.body.removeChild(ta);
+      }
+
+      // ---------- Event Listeners ----------
+      $('wakeWordToggleBtn').addEventListener('click', () => {
+        state.wakeWordEnabled = !state.wakeWordEnabled;
+        saveState();
+        renderHeader();
+        if (window.lucide) window.lucide.createIcons();
+        showToast(state.wakeWordEnabled ? '"मायरा" वेक-वर्ड चालू केला आहे.' : '"मायरा" वेक-वर्ड बंद केला आहे.');
+      });
+
+      $('personaModeBtn').addEventListener('click', () => {
+        state.personaMode = state.personaMode === 'task' ? 'chat' : 'task';
+        saveState();
+        renderHeader();
+        showToast(state.personaMode === 'chat' ? 'कॅज्युअल चॅट मोड चालू!' : 'टास्क एक्झिक्युटर मोड चालू!');
+      });
+
+      $('sleepTestBtn').addEventListener('click', () => enterSleepScreen());
+      $('exitSleepBtn').addEventListener('click', () => exitSleepScreen());
+      $('simulateWakeBtn').addEventListener('click', () => {
+        exitSleepScreen('मायरा, ५ मिनिटांचा टायमर लाव');
+      });
+
+      $('langSelect').addEventListener('change', (e) => {
+        state.lang = e.target.value;
+        saveState();
+        renderAll();
+        showToast('भाषा बदलली आहे.');
+      });
+
+      $('modeToggleBtn').addEventListener('click', () => {
+        state.manualOffline = !state.manualOffline;
+        saveState();
+        renderHeader();
+        showToast(effectiveOnline() ? 'ऑनलाईन हायब्रिड मोड चालू' : 'ऑफलाईन मोड चालू — मायरा पूर्णपणे ऑफलाईन कार्यरत');
+      });
+
+      $('ttsToggleBtn').addEventListener('click', () => {
+        state.ttsEnabled = !state.ttsEnabled;
+        if (!state.ttsEnabled) stopCurrentSpeech();
+        saveState();
+        renderHeader();
+        if (window.lucide) window.lucide.createIcons();
+        showToast(state.ttsEnabled ? 'व्हॉइस उत्तर चालू' : 'व्हॉइस उत्तर बंद');
+      });
+
+      $('assistantViewBtn').addEventListener('click', () => {
+        state.activeView = 'assistant';
+        saveState();
+        renderViews();
+      });
+
+      $('dictationViewBtn').addEventListener('click', () => {
+        state.activeView = 'dictation';
+        saveState();
+        renderViews();
+      });
+
+      $('commandForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const input = $('commandInput');
+        const val = input.value.trim();
+        if (!val) return;
+        input.value = '';
+        handleCommand(val);
+      });
+
+      $('micBtn').addEventListener('click', () => startListening('assistant'));
+      $('dictationMicBtn').addEventListener('click', () => startListening('dictation'));
+
+      $('quickChipsContainer').addEventListener('click', (e) => {
+        const btn = e.target.closest('.quick-chip');
+        if (!btn) return;
+        handleCommand(btn.dataset.chip);
+      });
+
+      $('chatFeed').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action="speak-msg"]');
+        if (!btn) return;
+        const msg = state.messages.find((m) => m.id === btn.dataset.id);
+        if (msg && msg.text) speak(msg.text, true);
+      });
+
+      $('dictationArea').addEventListener('input', (e) => {
+        state.dictationText = e.target.value;
+        updateDictationStats();
+        saveState();
+      });
+
+      $('saveDictationNoteBtn').addEventListener('click', () => {
+        const txt = $('dictationArea').value.trim();
+        if (!txt) {
+          showToast('सेव्ह करण्यासाठी आधी काहीतरी बोला किंवा लिहा.');
+          return;
+        }
+        state.notes.unshift({ id: uid('n'), text: txt, createdAt: Date.now() });
+        state.activeTab = 'notes';
+        saveState();
+        renderTabs();
+        renderNotes();
+        if (window.lucide) window.lucide.createIcons();
+        showToast('डिक्टेशन नोट्समध्ये सेव्ह केले!');
+      });
+
+      $('copyDictationBtn').addEventListener('click', () => {
+        const txt = $('dictationArea').value.trim();
+        if (txt) copyText(txt);
+      });
+
+      $('downloadDictationBtn').addEventListener('click', () => {
+        const txt = $('dictationArea').value.trim();
+        if (!txt) {
+          showToast('डाउनलोड करण्यासाठी मजकूर नाही.');
+          return;
+        }
+        const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'mira-ai-note.txt';
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('.TXT फाईल डाउनलोड सुरू झाली.');
+      });
+
+      $('clearDictationBtn').addEventListener('click', () => {
+        state.dictationText = '';
+        $('dictationArea').value = '';
+        updateDictationStats();
+        saveState();
+      });
+
+      document.querySelectorAll('.workspace-tab').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.activeTab = btn.dataset.tab;
+          saveState();
+          renderTabs();
+        });
+      });
+
+      $('manualTaskForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const val = $('manualTaskInput').value.trim();
+        if (!val) return;
+        state.tasks.unshift({ id: uid('t'), text: val, done: false, priority: 'normal', createdAt: Date.now() });
+        $('manualTaskInput').value = '';
+        saveState();
+        renderTabs();
+        renderTasks();
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      $('manualNoteForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const val = $('manualNoteInput').value.trim();
+        if (!val) return;
+        state.notes.unshift({ id: uid('n'), text: val, createdAt: Date.now() });
+        $('manualNoteInput').value = '';
+        saveState();
+        renderTabs();
+        renderNotes();
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      $('manualTimerForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const label = $('manualTimerLabel').value.trim() || 'मायरा टायमर';
+        const mins = Math.max(1, parseInt($('manualTimerMins').value, 10) || 5);
+        state.timers.unshift({
+          id: uid('tm'),
+          label,
+          totalSeconds: mins * 60,
+          remainingSeconds: mins * 60,
+          running: true
+        });
+        $('manualTimerLabel').value = '';
+        saveState();
+        ensureTimerLoop();
+        renderTabs();
+        renderTimers();
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      $('tasksList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const id = btn.dataset.id;
+        if (btn.dataset.action === 'toggle-task') {
+          const item = state.tasks.find((t) => t.id === id);
+          if (item) item.done = !item.done;
+        } else if (btn.dataset.action === 'delete-task') {
+          state.tasks = state.tasks.filter((t) => t.id !== id);
+        }
+        saveState();
+        renderTabs();
+        renderTasks();
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      $('notesList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const id = btn.dataset.id;
+        if (btn.dataset.action === 'copy-note') {
+          const item = state.notes.find((n) => n.id === id);
+          if (item) copyText(item.text);
+        } else if (btn.dataset.action === 'delete-note') {
+          state.notes = state.notes.filter((n) => n.id !== id);
+          saveState();
+          renderTabs();
+          renderNotes();
+          if (window.lucide) window.lucide.createIcons();
+        }
+      });
+
+      $('timersList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const id = btn.dataset.id;
+        const tm = state.timers.find((x) => x.id === id);
+        if (btn.dataset.action === 'toggle-timer' && tm) {
+          if (tm.remainingSeconds === 0) tm.remainingSeconds = tm.totalSeconds;
+          tm.running = !tm.running;
+          if (tm.running) ensureTimerLoop();
+        } else if (btn.dataset.action === 'reset-timer' && tm) {
+          tm.remainingSeconds = tm.totalSeconds;
+          tm.running = false;
+        } else if (btn.dataset.action === 'delete-timer') {
+          state.timers = state.timers.filter((x) => x.id !== id);
+        }
+        saveState();
+        renderTabs();
+        renderTimers();
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      // ---------- Settings Modal & API Tests ----------
+      $('openSettingsBtn').addEventListener('click', () => {
+        $('geminiKeyInput').value = state.geminiKey || '';
+        $('elevenKeyInput').value = state.elevenKey || '';
+        populateElevenVoiceDropdown();
+        $('speechRateRange').value = state.speechRate || 1.0;
+        $('speechRateVal').textContent = `${state.speechRate || 1.0}x`;
+        $('geminiTestStatus').textContent = 'टीप: तुमची की फक्त तुमच्या ब्राउझरमध्येच सेव्ह होते.';
+        $('elevenStatusText').textContent = 'मॉडेल: eleven_multilingual_v2';
+        pendingResetConfirm = false;
+        $('resetAllBtn').textContent = 'सर्व चॅट, टास्क्स व नोट्स पुसा';
+        $('settingsModal').classList.remove('hidden');
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      $('closeSettingsBtn').addEventListener('click', () => {
+        $('settingsModal').classList.add('hidden');
+      });
+
+      $('elevenVoiceSelect').addEventListener('change', (e) => {
+        if (e.target.value !== 'custom') {
+          $('elevenVoiceIdInput').value = e.target.value;
+        }
+      });
+
+      $('testGeminiBtn').addEventListener('click', async () => {
+        const key = $('geminiKeyInput').value.trim();
+        const statusEl = $('geminiTestStatus');
+        if (!key) {
+          statusEl.textContent = 'कृपया आधी Google Gemini API Key पेस्ट करा.';
+          return;
+        }
+        statusEl.textContent = 'कनेक्शन तपासत आहे...';
+        try {
+          const res = await callGeminiAPI(key, 'Say "मायरा AI कनेक्ट झाली!" in Marathi.', false);
+          if (res.ok) {
+            statusEl.textContent = '✓ यशस्वी! Google Gemini API Key योग्यरित्या काम करत आहे.';
+          } else {
+            const errData = await res.json().catch(() => ({}));
+            const msg = errData?.error?.message || `HTTP ${res.status}`;
+            statusEl.textContent = `✗ की त्रुटी (${msg}). Google AI Studio मधून AIza... की वापरा.`;
+          }
+        } catch (e) {
+          statusEl.textContent = '✗ नेटवर्क त्रुटी — कृपया इंटरनेट तपासा.';
+        }
+      });
+
+      $('loadElevenVoicesBtn').addEventListener('click', async () => {
+        const key = $('elevenKeyInput').value.trim();
+        const statusEl = $('elevenStatusText');
+        if (!key) {
+          statusEl.textContent = 'आधी ElevenLabs API Key टाका.';
+          return;
+        }
+        statusEl.textContent = 'Voices लोड होत आहेत...';
+        try {
+          const res = await fetch('https://api.elevenlabs.io/v1/voices', {
+            headers: { 'xi-api-key': key }
+          });
+          if (!res.ok) {
+            statusEl.textContent = `✗ ElevenLabs Key अवैध आहे (HTTP ${res.status}).`;
+            return;
+          }
+          const data = await res.json();
+          if (Array.isArray(data.voices) && data.voices.length > 0) {
+            state.elevenVoicesCache = data.voices.map((v) => ({
+              voice_id: v.voice_id,
+              name: v.name
+            }));
+            state.elevenVoiceId = state.elevenVoicesCache[0].voice_id;
+            saveState();
+            populateElevenVoiceDropdown();
+            statusEl.textContent = `✓ ${data.voices.length} ElevenLabs Voices लोड झाले!`;
+          } else {
+            statusEl.textContent = 'कोणतेही Voices सापडले नाहीत.';
+          }
+        } catch (e) {
+          statusEl.textContent = '✗ ElevenLabs शी संपर्क साधता आला नाही.';
+        }
+      });
+
+      $('testElevenBtn').addEventListener('click', async () => {
+        const key = $('elevenKeyInput').value.trim();
+        const vid = $('elevenVoiceIdInput').value.trim() || $('elevenVoiceSelect').value;
+        const statusEl = $('elevenStatusText');
+        if (!key) {
+          statusEl.textContent = 'टेस्ट करण्यासाठी आधी ElevenLabs API Key पेस्ट करा.';
+          return;
+        }
+        statusEl.textContent = 'आवाज तयार होत आहे...';
+        const ok = await speakWithElevenLabs('नमस्कार! मी मायरा एआय आहे. तुमचा नवीन ElevenLabs आवाज आता तयार आहे!', key, vid);
+        statusEl.textContent = ok ? '✓ ElevenLabs आवाज यशस्वीरित्या वाजला!' : '✗ आवाज प्ले करता आला नाही — API Key व Voice ID तपासा.';
+      });
+
+      $('speechRateRange').addEventListener('input', (e) => {
+        $('speechRateVal').textContent = `${e.target.value}x`;
+      });
+
+      $('themeToggleBtn').addEventListener('click', () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        applyTheme();
+        saveState();
+      });
+
+      $('saveSettingsBtn').addEventListener('click', () => {
+        state.geminiKey = $('geminiKeyInput').value.trim();
+        state.elevenKey = $('elevenKeyInput').value.trim();
+        const customId = $('elevenVoiceIdInput').value.trim();
+        const selVal = $('elevenVoiceSelect').value;
+        state.elevenVoiceId = customId || (selVal !== 'custom' ? selVal : '21m00Tcm4TlvDq8ikWAM');
+        state.speechRate = parseFloat($('speechRateRange').value) || 1.0;
+        saveState();
+        renderHeader();
+        $('settingsModal').classList.add('hidden');
+        showToast('मायरा AI सेटिंग्ज व आवाज सेव्ह केले आहेत.');
+      });
+
+      $('resetAllBtn').addEventListener('click', () => {
+        if (!pendingResetConfirm) {
+          pendingResetConfirm = true;
+          $('resetAllBtn').textContent = 'खात्री आहे? पुन्हा क्लिक करा';
+          return;
+        }
+        state = structuredClone(defaultState);
+        pendingResetConfirm = false;
+        saveState();
+        $('settingsModal').classList.add('hidden');
+        renderAll();
+        showToast('सर्व डेटा रीसेट केला आहे.');
+      });
+
+      window.addEventListener('online', () => {
+        state.isOnline = true;
+        renderHeader();
+        showToast('इंटरनेट कनेक्ट झाले — मायरा ऑनलाईन मोड तयार आहे.');
+      });
+      window.addEventListener('offline', () => {
+        state.isOnline = false;
+        renderHeader();
+        showToast('इंटरनेट बंद झाले — मायरा ऑफलाईन इंजिन सुरू आहे.');
+      });
+
+      if (state.timers.some((t) => t.running)) ensureTimerLoop();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
